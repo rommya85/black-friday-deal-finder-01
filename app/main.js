@@ -1,5 +1,6 @@
-// Black Friday Radar: hash routing, search, filters and sorting. The deals live in data.js,
-// so the site needs no network to show them; each deal links out to its store.
+// Black Friday Radar v2: hash routing, search, filters and sorting. The deals
+// live in data.js, so the site needs no network to show them; each deal links
+// out to its store.
 //
 //   #/            the deal list, with search, category chips, store and discount filters, sorting
 //   #/deal/<id>   one deal
@@ -35,7 +36,9 @@ function filtered() {
 }
 
 function renderList() {
-  app.innerHTML = list(filtered(), state, categories, stores);
+  // list() takes the shown deals and the whole verified set: the stats strip
+  // describes the whole set, the count line describes the shown view.
+  app.innerHTML = list(filtered(), deals, state, categories, stores);
   const count = app.querySelector('#count');
   const listEl = app.querySelector('#deal-list');
   const refresh = () => {
