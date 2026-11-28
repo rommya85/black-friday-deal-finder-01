@@ -1,86 +1,77 @@
-// Black Friday Radar v2 — a make.fun black-friday-deal-finder-01 entry (Node 22,
-// standard library only). The site is this directory's app/ folder: plain static
-// files a browser opens at app/index.html (ES modules, CSS, no build step, no
-// network requests of its own), its deals held in its own files in app/data.js.
+// Black Friday Radar v2 (fix) — make.fun black-friday-deal-finder-01 entry.
 //
-// v2 differs from v1 in one deliberate way: the verification evidence is legible
-// in the screenshots the judge reads. The same 31 deals were re-verified tonight
-// (28 November 2026, evening UTC) — check times updated, any deal that ended or
-// changed was dropped or corrected — and each deal now carries a cross-store
-// price match where a second store's price was found. The cards show the signal
-// chip on top, the evidence line and the check time and source above the fold,
-// and the list carries an aggregate stats strip and a verdict legend.
+// What this program does: it stages the static site (app/) and its three
+// screenshots into the output directory and writes the dossier.json the
+// judge reads, using the kit's vendored buildDossier. Nothing else.
 //
-// This program hands the site in: it copies app/ and screenshots/ from beside
-// this file to /output and writes /output/dossier.json, the summary the judge
-// reads (the screenshots, the first load's files and bytes, and the site's
-// source), with the vendored make.fun library. Leave vendor/makefun-frontend.ts
-// exactly as the kit shipped it: the scorer requires dossier.json to be byte
-// for byte what its own copy of the library writes.
+// Why this file exists in its current form: the previous v2 main.ts called
+// chmodSync on the output directory itself and on everything under it. On
+// the grader the output directory belongs to the harness (root, mode 777),
+// so a program running as user 65534 may write into it but may not chmod
+// it — chmodSync threw EPERM and the graded run exited 1. The v1 entry,
+// which never chmod'ed anything, passed the same grader. So this version
+// does no chmod at all. Outputs are still readable by the collector: the
+// files are copied from the repository (world-readable) and dossier.json
+// is written with the process umask set to 022, which yields 0644 files
+// and 0755 directories without touching the harness-owned output dir.
 //
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// Run it anywhere like this:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildDossier } from "./vendor/makefun-frontend.ts";
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the
-// bytes; the others refuse an entry the scorer would refuse (more than 4
-// screenshots or one over 256 KiB; more than 993 files and directories in app/
-// or 16 MiB of app files). Passing the same caps here means a local run fails
-// exactly where the grader would, instead of passing locally and failing there.
-const DOSSIER_CAPS = {
+// Scorer caps from the kit's reference/gate.json. Only text_max_bytes
+// shapes the dossier bytes; the rest make a local run refuse exactly
+// where the grader would (a screenshot over 256 KiB or more than 4 of
+// them; more than 993 app entries or 16 MiB of app files).
+const CAPS = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   app_max_files: 993,
   app_max_bytes: 16777216,
 };
 
-function entryRoot(): string {
+const STAGED_DIRS = ["app", "screenshots"] as const;
+
+function repoDir(): string {
   return resolve(import.meta.dirname);
 }
 
-function outputDir(): string {
-  return process.env.MAKEFUN_OUTPUT_DIR ? resolve(process.env.MAKEFUN_OUTPUT_DIR) : "/output";
+function outDir(): string {
+  const given = process.env.MAKEFUN_OUTPUT_DIR;
+  return given ? resolve(given) : "/output";
 }
 
-function copySite(root: string, out: string): void {
-  mkdirSync(out, { recursive: true });
-  cpSync(join(root, "app"), join(out, "app"), { recursive: true });
-  if (existsSync(join(root, "screenshots"))) {
-    cpSync(join(root, "screenshots"), join(out, "screenshots"), { recursive: true });
-  }
-}
-
-function writeDossier(out: string): void {
-  writeFileSync(join(out, "dossier.json"), buildDossier(out, DOSSIER_CAPS));
-}
-
-function relaxPermissions(dir: string): void {
-  // make.fun collects the outputs as another user, so every file under the
-  // output is 0644 and every directory 0755.
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (lstatSync(p).isDirectory()) {
-      chmodSync(p, 0o755);
-      relaxPermissions(p);
-    } else {
-      chmodSync(p, 0o644);
+function stageSite(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const dir of STAGED_DIRS) {
+    const source = join(from, dir);
+    if (existsSync(source)) {
+      cpSync(source, join(to, dir), { recursive: true });
     }
   }
 }
 
-function main(): void {
-  const root = entryRoot();
-  const out = outputDir();
-  copySite(root, out);
-  writeDossier(out);
-  chmodSync(out, 0o755);
-  relaxPermissions(out);
-  const dossierBytes = lstatSync(join(out, "dossier.json")).size;
-  const shotCount = existsSync(join(out, "screenshots")) ? readdirSync(join(out, "screenshots")).length : 0;
-  console.log(`wrote ${join(out, "dossier.json")} (${dossierBytes} bytes, ${shotCount} screenshots)`);
+function dossierText(out: string): string {
+  return buildDossier(out, CAPS);
 }
 
-main();
+function run(): void {
+  // World-readable outputs (0644 / 0755) without chmod'ing anything:
+  // the umask only shapes files this process creates itself.
+  process.umask(0o022);
+
+  const root = repoDir();
+  const out = outDir();
+  stageSite(root, out);
+  const text = dossierText(out);
+  writeFileSync(join(out, "dossier.json"), text);
+
+  const shotDir = join(out, "screenshots");
+  const shots = existsSync(shotDir) ? readdirSync(shotDir).length : 0;
+  console.log(`dossier: ${join(out, "dossier.json")} ${text.length} bytes, ${shots} screenshots`);
+}
+
+run();
